@@ -65,3 +65,4 @@ Dateinamen entsprechen exakt dem jeweiligen `bild`-Feld in `kirchenvaeter.ts`, z
 | `/kirchenvaeter/[slug]` | Detailseite mit Biografie, Werken und Themen |
 | `/themen` | Theologische Kernthemen gruppiert |
 | `/zeitstrahl` | Chronologischer Überblick 1.–5. Jh. |
+
