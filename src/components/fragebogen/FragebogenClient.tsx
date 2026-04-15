@@ -20,6 +20,7 @@ export default function FragebogenClient() {
   const [answers, setAnswers] = useState<Answers>({});
   const [selected, setSelected] = useState<number | null>(null);
   const [showErklaerung, setShowErklaerung] = useState(false);
+  const [hovered, setHovered] = useState<number | null>(null);
   const [results, setResults] = useState<ReturnType<typeof berechneErgebnis> | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -55,6 +56,7 @@ export default function FragebogenClient() {
       setCurrent(current - 1);
       setSelected(null);
       setShowErklaerung(false);
+      setHovered(null);
     }
   }
 
@@ -63,6 +65,7 @@ export default function FragebogenClient() {
     setAnswers({});
     setSelected(null);
     setShowErklaerung(false);
+    setHovered(null);
     setResults(null);
     setStep("intro");
   }
@@ -152,16 +155,26 @@ export default function FragebogenClient() {
             {frage.antworten.map((a, idx) => {
               const isSelected = selected === idx;
               const isOther = selected !== null && selected !== idx;
+              const isHovered = hovered === idx && selected === null;
+              const showExplanation = isHovered || (isSelected && showErklaerung);
               return (
                 <button
                   key={idx}
                   onClick={() => handleAnswer(idx)}
+                  onMouseEnter={() => selected === null && setHovered(idx)}
+                  onMouseLeave={() => setHovered(null)}
                   disabled={selected !== null}
                   className="text-left rounded-xl transition-all duration-300 disabled:cursor-default overflow-hidden"
                   style={{
-                    background: isSelected ? "rgba(232,136,42,0.1)" : "#1a1712",
+                    background: isSelected
+                      ? "rgba(232,136,42,0.1)"
+                      : isHovered
+                      ? "rgba(255,255,255,0.03)"
+                      : "#1a1712",
                     border: isSelected
                       ? "1px solid rgba(232,136,42,0.5)"
+                      : isHovered
+                      ? "1px solid rgba(42,37,32,1)"
                       : "1px solid rgba(42,37,32,0.8)",
                     opacity: isOther ? 0.38 : 1,
                   }}
@@ -171,7 +184,7 @@ export default function FragebogenClient() {
                       className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold mt-0.5 transition-all duration-300"
                       style={{
                         background: isSelected ? "rgba(232,136,42,0.25)" : "rgba(42,37,32,0.8)",
-                        color: isSelected ? "#e8882a" : "#685f55",
+                        color: isSelected ? "#e8882a" : isHovered ? "#a09080" : "#685f55",
                         border: isSelected ? "1px solid rgba(232,136,42,0.5)" : "1px solid rgba(42,37,32,0.8)",
                       }}
                     >
@@ -179,17 +192,22 @@ export default function FragebogenClient() {
                     </span>
                     <p
                       className="text-sm leading-relaxed pt-0.5"
-                      style={{ color: isSelected ? "#f0e8dc" : "#a09080" }}
+                      style={{ color: isSelected ? "#f0e8dc" : isHovered ? "#c8b898" : "#a09080" }}
                     >
                       {a.text}
                     </p>
                   </div>
 
-                  {/* Explanation fades in after selection */}
-                  {isSelected && showErklaerung && (
+                  {/* Explanation — on hover or after selection */}
+                  {showExplanation && (
                     <div
                       className="px-5 pb-5"
-                      style={{ borderTop: "1px solid rgba(232,136,42,0.15)", animation: "fadeIn 0.4s ease forwards" }}
+                      style={{
+                        borderTop: isSelected
+                          ? "1px solid rgba(232,136,42,0.15)"
+                          : "1px solid rgba(42,37,32,0.6)",
+                        animation: "fadeIn 0.25s ease forwards",
+                      }}
                     >
                       <p className="text-xs leading-relaxed italic pt-3" style={{ color: "#8c8277" }}>
                         {a.erklaerung}
@@ -227,8 +245,7 @@ export default function FragebogenClient() {
 
   // ── RESULTS ───────────────────────────────────────────────────────────────
   if (step === "result" && results) {
-    const { scores, ranked, winner } = results;
-    void scores;
+    const { ranked, winner } = results;
     const profil = resultProfile[winner];
     const winnerMeta = winner === "MIX"
       ? { name: "Gemischtes Profil", farbe: "#8a8070" }
@@ -257,6 +274,76 @@ export default function FragebogenClient() {
               <span className="text-sm font-medium" style={{ color: winnerMeta.farbe }}>
                 {winnerMeta.name}
               </span>
+            </div>
+          </div>
+
+          {/* Score Hero */}
+          <div className="flex flex-col items-center mb-10">
+            <div
+              className="relative w-36 h-36 md:w-44 md:h-44 rounded-full flex flex-col items-center justify-center mb-5"
+              style={{
+                background: `radial-gradient(circle, ${winnerMeta.farbe}12 0%, transparent 70%)`,
+                border: `1px solid ${winnerMeta.farbe}30`,
+                boxShadow: `0 0 60px ${winnerMeta.farbe}20`,
+              }}
+            >
+              <span
+                className="font-bold font-mono leading-none"
+                style={{
+                  fontSize: "clamp(2.6rem, 6vw, 3.4rem)",
+                  color: winnerMeta.farbe,
+                  textShadow: `0 0 30px ${winnerMeta.farbe}70`,
+                }}
+              >
+                {Math.round((ranked[0].score / MAX_SCORE) * 100)}%
+              </span>
+              <span className="text-xs mt-1 font-medium tracking-wide" style={{ color: `${winnerMeta.farbe}99` }}>
+                {winner === "MIX" ? "Top-Wert" : "Übereinstimmung"}
+              </span>
+            </div>
+
+            {/* Single winner bar */}
+            <div className="w-full max-w-xs">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-xs font-medium" style={{ color: "#a09080" }}>
+                  {ranked[0] && konfessionsMeta[ranked[0].key].name}
+                </span>
+                <span className="text-xs font-mono" style={{ color: "#685f55" }}>
+                  {ranked[0].score.toFixed(1)} / {MAX_SCORE.toFixed(0)}
+                </span>
+              </div>
+              <div className="h-2 rounded-full overflow-hidden" style={{ background: "rgba(42,37,32,0.8)" }}>
+                <div
+                  className="h-full rounded-full transition-all duration-1000"
+                  style={{
+                    width: `${Math.round((ranked[0].score / MAX_SCORE) * 100)}%`,
+                    background: winnerMeta.farbe,
+                    boxShadow: `0 0 8px ${winnerMeta.farbe}80`,
+                  }}
+                />
+              </div>
+              {winner === "MIX" && ranked[1] && (
+                <>
+                  <div className="flex justify-between items-center mt-3 mb-2">
+                    <span className="text-xs font-medium" style={{ color: "#a09080" }}>
+                      {konfessionsMeta[ranked[1].key].name}
+                    </span>
+                    <span className="text-xs font-mono" style={{ color: "#685f55" }}>
+                      {ranked[1].score.toFixed(1)} / {MAX_SCORE.toFixed(0)}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full overflow-hidden" style={{ background: "rgba(42,37,32,0.8)" }}>
+                    <div
+                      className="h-full rounded-full transition-all duration-1000"
+                      style={{
+                        width: `${Math.round((ranked[1].score / MAX_SCORE) * 100)}%`,
+                        background: konfessionsMeta[ranked[1].key].farbe,
+                        boxShadow: `0 0 8px ${konfessionsMeta[ranked[1].key].farbe}80`,
+                      }}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
