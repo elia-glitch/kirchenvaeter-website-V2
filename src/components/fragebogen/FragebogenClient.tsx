@@ -1,97 +1,75 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import Image from "next/image";
 import Link from "next/link";
-import { fragen } from "@/lib/data/fragebogen";
-import { kirchenvaeter } from "@/lib/data/kirchenvaeter";
-import { konfessionen } from "@/lib/data/konfessionen";
-import type { RadarWerte } from "@/types";
-import RadarChart from "@/components/ui/RadarChart";
+import {
+  fragenNeu,
+  berechneErgebnis,
+  konfessionsMeta,
+  resultProfile,
+  KONFESSION_KEYS,
+  MAX_SCORE,
+} from "@/lib/data/fragebogen-neu";
+import type { KonfessionKey } from "@/lib/data/fragebogen-neu";
 
-type Answers = Record<string, number>; // frage.id → antwort index
-
-const radarKeys: (keyof RadarWerte)[] = ["tradition", "schrift", "gnade", "gemeinschaft", "mystik", "vernunft"];
-
-function computeResults(answers: Answers) {
-  // Radar werte akkumulieren
-  const raw: RadarWerte = { tradition: 50, schrift: 50, gnade: 50, gemeinschaft: 50, mystik: 50, vernunft: 50 };
-  const konfPunkte: Record<string, number> = {};
-  konfessionen.forEach((k) => (konfPunkte[k.id] = 0));
-
-  fragen.forEach((f) => {
-    const idx = answers[f.id];
-    if (idx === undefined) return;
-    const antwort = f.antworten[idx];
-    radarKeys.forEach((key) => {
-      if (antwort.werte[key]) {
-        raw[key] = Math.max(0, Math.min(100, raw[key] + antwort.werte[key]!));
-      }
-    });
-    if (antwort.konfessionPunkte) {
-      Object.entries(antwort.konfessionPunkte).forEach(([k, v]) => {
-        konfPunkte[k] = (konfPunkte[k] ?? 0) + (v ?? 0);
-      });
-    }
-  });
-
-  // Kirchenväter matchen: Abstand zum Radar
-  const vaeterScores = kirchenvaeter.map((kv) => {
-    const dist = radarKeys.reduce((sum, key) => {
-      return sum + Math.abs((kv.radarwerte[key] ?? 50) - raw[key]);
-    }, 0);
-    const match = Math.max(0, Math.round(100 - dist / 3));
-    return { kv, match };
-  }).sort((a, b) => b.match - a.match);
-
-  // Konfessionen matchen
-  const konfessionScores = konfessionen.map((k) => ({
-    k,
-    score: konfPunkte[k.id] ?? 0,
-  })).sort((a, b) => b.score - a.score);
-
-  return { radarWerte: raw, vaeterScores, konfessionScores };
-}
+type Answers = Record<string, number>;
 
 export default function FragebogenClient() {
   const [step, setStep] = useState<"intro" | "quiz" | "result">("intro");
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Answers>({});
   const [selected, setSelected] = useState<number | null>(null);
-  const [results, setResults] = useState<ReturnType<typeof computeResults> | null>(null);
+  const [showErklaerung, setShowErklaerung] = useState(false);
+  const [results, setResults] = useState<ReturnType<typeof berechneErgebnis> | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
+
+  // suppress unused warning
+  void KONFESSION_KEYS;
 
   useEffect(() => {
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [current, step]);
 
   function handleAnswer(idx: number) {
+    if (selected !== null) return;
     setSelected(idx);
+    setShowErklaerung(true);
+
     setTimeout(() => {
-      const newAnswers = { ...answers, [fragen[current].id]: idx };
+      const newAnswers = { ...answers, [fragenNeu[current].id]: idx };
       setAnswers(newAnswers);
       setSelected(null);
+      setShowErklaerung(false);
 
-      if (current + 1 < fragen.length) {
+      if (current + 1 < fragenNeu.length) {
         setCurrent(current + 1);
       } else {
-        setResults(computeResults(newAnswers));
+        setResults(berechneErgebnis(newAnswers));
         setStep("result");
       }
-    }, 400);
+    }, 2000);
+  }
+
+  function handleBack() {
+    if (current > 0) {
+      setCurrent(current - 1);
+      setSelected(null);
+      setShowErklaerung(false);
+    }
   }
 
   function restart() {
     setCurrent(0);
     setAnswers({});
     setSelected(null);
+    setShowErklaerung(false);
     setResults(null);
     setStep("intro");
   }
 
-  const progress = fragen.length > 0 ? ((current) / fragen.length) * 100 : 0;
+  const progress = fragenNeu.length > 0 ? (current / fragenNeu.length) * 100 : 0;
 
-  // ── INTRO ──
+  // ── INTRO ────────────────────────────────────────────────────────────────
   if (step === "intro") {
     return (
       <div ref={topRef} className="min-h-screen flex flex-col items-center justify-center px-6 py-16 text-center">
@@ -103,11 +81,11 @@ export default function FragebogenClient() {
             className="font-serif font-bold mb-5 leading-tight"
             style={{ fontSize: "clamp(2rem, 5vw, 3.5rem)", color: "#f0e8dc" }}
           >
-            Welchem Kirchenvater stehst du nahe?
+            Welcher Glaubenstradition stehst du nahe?
           </h1>
           <p className="text-base leading-relaxed mb-4" style={{ color: "#8c8277" }}>
-            {fragen.length} Fragen zu deinen Überzeugungen — keine richtigen oder falschen Antworten.
-            Am Ende siehst du, welche Kirchenväter und Konfessionen deinem Denken am nächsten sind.
+            {fragenNeu.length} Fragen zu deinen Überzeugungen — keine richtigen oder falschen Antworten.
+            Am Ende siehst du, welcher christlichen Tradition dein Denken am nächsten ist.
           </p>
           <p className="text-sm mb-10" style={{ color: "#685f55" }}>
             Dauer: ca. 5–7 Minuten
@@ -128,17 +106,18 @@ export default function FragebogenClient() {
     );
   }
 
-  // ── QUIZ ──
+  // ── QUIZ ─────────────────────────────────────────────────────────────────
   if (step === "quiz") {
-    const frage = fragen[current];
+    const frage = fragenNeu[current];
     return (
       <div ref={topRef} className="min-h-screen px-6 py-12">
         <div className="max-w-2xl mx-auto">
+
           {/* Progress */}
           <div className="mb-10">
             <div className="flex justify-between items-center mb-3">
               <span className="text-xs font-medium" style={{ color: "#685f55" }}>
-                Frage {current + 1} von {fragen.length}
+                Frage {current + 1} von {fragenNeu.length}
               </span>
               <span className="text-xs font-mono" style={{ color: "#685f55" }}>
                 {Math.round(progress)}%
@@ -158,11 +137,11 @@ export default function FragebogenClient() {
             style={{ background: "#1a1712", border: "1px solid rgba(42,37,32,0.8)" }}
           >
             <p className="text-xs uppercase tracking-widest mb-4" style={{ color: "#685f55" }}>
-              {frage.kategorie.charAt(0).toUpperCase() + frage.kategorie.slice(1)}
+              Frage {current + 1}
             </p>
             <h2
               className="font-serif font-semibold leading-tight"
-              style={{ fontSize: "clamp(1.3rem, 3vw, 1.8rem)", color: "#f0e8dc" }}
+              style={{ fontSize: "clamp(1.2rem, 2.8vw, 1.7rem)", color: "#f0e8dc" }}
             >
               {frage.text}
             </h2>
@@ -172,303 +151,300 @@ export default function FragebogenClient() {
           <div className="flex flex-col gap-3">
             {frage.antworten.map((a, idx) => {
               const isSelected = selected === idx;
+              const isOther = selected !== null && selected !== idx;
               return (
                 <button
                   key={idx}
                   onClick={() => handleAnswer(idx)}
                   disabled={selected !== null}
-                  className="text-left p-5 rounded-xl transition-all duration-200 hover:scale-[1.01] disabled:cursor-default"
+                  className="text-left rounded-xl transition-all duration-300 disabled:cursor-default overflow-hidden"
                   style={{
-                    background: isSelected ? "rgba(232,136,42,0.12)" : "#1a1712",
+                    background: isSelected ? "rgba(232,136,42,0.1)" : "#1a1712",
                     border: isSelected
                       ? "1px solid rgba(232,136,42,0.5)"
                       : "1px solid rgba(42,37,32,0.8)",
-                    color: isSelected ? "#e8882a" : "#a09080",
-                    transform: isSelected ? "scale(1.01)" : undefined,
+                    opacity: isOther ? 0.38 : 1,
                   }}
                 >
-                  <div className="flex items-start gap-4">
+                  <div className="flex items-start gap-4 p-5">
                     <span
-                      className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold mt-0.5"
+                      className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold mt-0.5 transition-all duration-300"
                       style={{
-                        background: isSelected ? "rgba(232,136,42,0.2)" : "rgba(42,37,32,0.8)",
+                        background: isSelected ? "rgba(232,136,42,0.25)" : "rgba(42,37,32,0.8)",
                         color: isSelected ? "#e8882a" : "#685f55",
-                        border: isSelected ? "1px solid rgba(232,136,42,0.4)" : "1px solid rgba(42,37,32,0.8)",
+                        border: isSelected ? "1px solid rgba(232,136,42,0.5)" : "1px solid rgba(42,37,32,0.8)",
                       }}
                     >
                       {String.fromCharCode(65 + idx)}
                     </span>
-                    <p className="text-sm leading-relaxed">{a.text}</p>
+                    <p
+                      className="text-sm leading-relaxed pt-0.5"
+                      style={{ color: isSelected ? "#f0e8dc" : "#a09080" }}
+                    >
+                      {a.text}
+                    </p>
                   </div>
+
+                  {/* Explanation fades in after selection */}
+                  {isSelected && showErklaerung && (
+                    <div
+                      className="px-5 pb-5"
+                      style={{ borderTop: "1px solid rgba(232,136,42,0.15)", animation: "fadeIn 0.4s ease forwards" }}
+                    >
+                      <p className="text-xs leading-relaxed italic pt-3" style={{ color: "#8c8277" }}>
+                        {a.erklaerung}
+                      </p>
+                    </div>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          {/* Skip back */}
-          {current > 0 && (
-            <button
-              onClick={() => setCurrent(current - 1)}
-              className="mt-6 text-xs transition-opacity hover:opacity-80"
-              style={{ color: "#685f55" }}
-            >
-              ← Zurück
-            </button>
-          )}
+          {/* Back + hint */}
+          <div className="flex items-center justify-between mt-6">
+            {current > 0 && selected === null ? (
+              <button
+                onClick={handleBack}
+                className="text-xs transition-opacity hover:opacity-80"
+                style={{ color: "#685f55" }}
+              >
+                ← Zurück
+              </button>
+            ) : (
+              <span />
+            )}
+            {selected !== null && (
+              <p className="text-xs" style={{ color: "#685f55" }}>
+                Weiter in 2 Sekunden …
+              </p>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
-  // ── RESULTS ──
+  // ── RESULTS ───────────────────────────────────────────────────────────────
   if (step === "result" && results) {
-    const { radarWerte, vaeterScores, konfessionScores } = results;
-    const topVater = vaeterScores[0];
-    const topKonfession = konfessionScores[0];
+    const { scores, ranked, winner } = results;
+    void scores;
+    const profil = resultProfile[winner];
+    const winnerMeta = winner === "MIX"
+      ? { name: "Gemischtes Profil", farbe: "#8a8070" }
+      : konfessionsMeta[winner as KonfessionKey];
 
     return (
       <div ref={topRef} className="px-6 py-16">
-        <div className="max-w-5xl mx-auto">
+        <div className="max-w-4xl mx-auto">
+
           {/* Header */}
-          <div className="text-center mb-16">
+          <div className="text-center mb-12">
             <p className="text-xs uppercase tracking-[0.2em] mb-4" style={{ color: "#e8882a" }}>
               Dein Ergebnis
             </p>
             <h1
-              className="font-serif font-bold mb-4"
-              style={{ fontSize: "clamp(2rem, 4vw, 3rem)", color: "#f0e8dc" }}
+              className="font-serif font-bold mb-3"
+              style={{ fontSize: "clamp(1.8rem, 4vw, 3rem)", color: "#f0e8dc" }}
             >
-              Dein theologisches Profil
+              {profil.titel}
             </h1>
-            <p className="text-base" style={{ color: "#8c8277" }}>
-              Basierend auf deinen Antworten
-            </p>
+            <div className="flex items-center justify-center gap-2 mt-2">
+              <div
+                className="w-2.5 h-2.5 rounded-full"
+                style={{ background: winnerMeta.farbe, boxShadow: `0 0 10px ${winnerMeta.farbe}80` }}
+              />
+              <span className="text-sm font-medium" style={{ color: winnerMeta.farbe }}>
+                {winnerMeta.name}
+              </span>
+            </div>
           </div>
 
-          {/* Top Match: Kirchenvater */}
+          {/* Main result card */}
           <div
-            className="rounded-2xl overflow-hidden mb-8"
+            className="rounded-2xl p-8 md:p-10 mb-6"
             style={{
-              background: "linear-gradient(135deg, rgba(120,60,10,0.15) 0%, rgba(26,23,18,1) 50%), #1a1712",
-              border: "1px solid rgba(232,136,42,0.3)",
-              boxShadow: "0 0 60px rgba(232,136,42,0.08)",
+              background: "#1a1712",
+              border: `1px solid ${winnerMeta.farbe}40`,
+              boxShadow: `0 0 60px ${winnerMeta.farbe}06`,
             }}
           >
-            <div className="p-8 md:p-10">
-              <p className="text-xs uppercase tracking-[0.2em] mb-6" style={{ color: "#e8882a" }}>
-                Dein engster Kirchenvater
-              </p>
-              <div className="flex flex-col md:flex-row gap-8 items-start">
-                {/* Image */}
-                <div
-                  className="relative rounded-xl overflow-hidden shrink-0"
-                  style={{ width: 120, height: 150, border: "1px solid rgba(232,136,42,0.3)" }}
-                >
-                  <Image
-                    src={topVater.kv.bild}
-                    alt={topVater.kv.name}
-                    fill
-                    className="object-cover object-top"
-                    sizes="120px"
-                  />
-                </div>
+            <p className="text-base leading-relaxed mb-6" style={{ color: "#c8b898" }}>
+              {profil.text}
+            </p>
 
-                {/* Info */}
-                <div className="flex-1">
-                  <div className="flex items-baseline gap-4 mb-2 flex-wrap">
-                    <h2 className="font-serif font-bold" style={{ fontSize: "clamp(1.8rem, 4vw, 2.8rem)", color: "#f0e8dc" }}>
-                      {topVater.kv.name}
-                    </h2>
-                    <span
-                      className="text-2xl font-mono font-bold"
-                      style={{ color: "#e8882a" }}
-                    >
-                      {topVater.match}%
-                    </span>
-                  </div>
-                  <p className="text-sm mb-4" style={{ color: "#685f55" }}>
-                    {topVater.kv.gestorben} · {topVater.kv.herkunft}
-                  </p>
-                  <p className="text-sm leading-relaxed mb-5" style={{ color: "#8c8277" }}>
-                    {topVater.kv.kurzbeschreibung}
-                  </p>
-                  {topVater.kv.zitat && (
-                    <blockquote
-                      className="pl-4 italic text-sm"
-                      style={{ borderLeft: "2px solid rgba(232,136,42,0.5)", color: "#685f55" }}
-                    >
-                      &#x201E;{topVater.kv.zitat}&#x201C;
-                    </blockquote>
-                  )}
-                  <div className="mt-5">
-                    <Link
-                      href={`/kirchenvaeter/${topVater.kv.id}`}
-                      className="text-sm font-medium transition-opacity hover:opacity-80"
-                      style={{ color: "#e8882a" }}
-                    >
-                      {topVater.kv.name} entdecken →
-                    </Link>
-                  </div>
-                </div>
+            {profil.besonders && (
+              <div
+                className="rounded-xl p-5 mb-5"
+                style={{ background: `${winnerMeta.farbe}0d`, border: `1px solid ${winnerMeta.farbe}25` }}
+              >
+                <p className="text-xs uppercase tracking-widest mb-2 font-medium" style={{ color: winnerMeta.farbe }}>
+                  Das ist besonders
+                </p>
+                <p className="text-sm leading-relaxed" style={{ color: "#a09080" }}>
+                  {profil.besonders}
+                </p>
               </div>
-            </div>
+            )}
 
-            {/* Match bar for all Kirchenväter */}
+            {profil.abgrenzung && (
+              <div className="mb-5">
+                <p className="text-xs uppercase tracking-widest mb-2 font-medium" style={{ color: "#685f55" }}>
+                  Abgrenzung
+                </p>
+                <p className="text-sm leading-relaxed" style={{ color: "#8c8277" }}>
+                  {profil.abgrenzung}
+                </p>
+              </div>
+            )}
+
             <div
-              className="px-8 md:px-10 pb-8 grid sm:grid-cols-2 gap-3"
-              style={{ borderTop: "1px solid rgba(42,37,32,0.6)" }}
+              className="rounded-xl p-5"
+              style={{ background: "rgba(42,37,32,0.5)", border: "1px solid rgba(42,37,32,0.8)" }}
             >
-              <p className="text-xs uppercase tracking-widest mt-6 mb-2 col-span-full" style={{ color: "#685f55" }}>
-                Alle Kirchenväter im Vergleich
+              <p className="text-xs uppercase tracking-widest mb-2 font-medium" style={{ color: "#685f55" }}>
+                Weiterdenken
               </p>
-              {vaeterScores.slice(0, 8).map(({ kv, match }) => (
-                <div key={kv.id} className="flex items-center gap-3">
-                  <span className="text-xs w-24 shrink-0 truncate" style={{ color: "#8c8277" }}>
-                    {kv.kurzname}
-                  </span>
-                  <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(42,37,32,0.8)" }}>
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${match}%`,
-                        background: kv.id === topVater.kv.id
-                          ? "linear-gradient(to right, #c96c12, #e8882a)"
-                          : "rgba(232,136,42,0.3)",
-                      }}
-                    />
+              <p className="text-sm leading-relaxed italic" style={{ color: "#8c8277" }}>
+                {profil.weiterdenken}
+              </p>
+            </div>
+          </div>
+
+          {/* Score breakdown */}
+          <div
+            className="rounded-2xl p-6 mb-6"
+            style={{ background: "#1a1712", border: "1px solid rgba(42,37,32,0.8)" }}
+          >
+            <h3 className="font-serif text-lg font-semibold mb-1" style={{ color: "#f0e8dc" }}>
+              Alle Konfessionen im Vergleich
+            </h3>
+            <p className="text-xs mb-6" style={{ color: "#685f55" }}>
+              Maximale Punktzahl: {MAX_SCORE.toFixed(0)} · Dein Abschneiden:
+            </p>
+
+            <div className="grid sm:grid-cols-2 gap-x-8 gap-y-3">
+              {ranked.map(({ key, score }) => {
+                const meta = konfessionsMeta[key];
+                const pct = (score / MAX_SCORE) * 100;
+                const isWinner = key === winner;
+                return (
+                  <div key={key}>
+                    <div className="flex justify-between items-center mb-1">
+                      <div className="flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full shrink-0" style={{ background: meta.farbe }} />
+                        <span
+                          className="text-xs font-medium"
+                          style={{ color: isWinner ? "#f0e8dc" : "#8c8277" }}
+                        >
+                          {meta.name}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono" style={{ color: "#685f55" }}>
+                        {score.toFixed(1)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(42,37,32,0.8)" }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${pct}%`,
+                          background: isWinner ? meta.farbe : `${meta.farbe}60`,
+                        }}
+                      />
+                    </div>
                   </div>
-                  <span className="text-xs font-mono w-8 text-right" style={{ color: "#685f55" }}>
-                    {match}%
-                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* CTA – Wie geht es weiter? */}
+          <div
+            className="rounded-2xl p-8 md:p-10 mb-8"
+            style={{
+              background: "linear-gradient(135deg, rgba(80,40,8,0.3) 0%, rgba(26,23,18,1) 60%), #1a1712",
+              border: "1px solid rgba(232,136,42,0.2)",
+            }}
+          >
+            <h3
+              className="font-serif font-bold mb-4"
+              style={{ fontSize: "clamp(1.4rem, 3vw, 2rem)", color: "#f0e8dc" }}
+            >
+              Wie geht es weiter?
+            </h3>
+            <p className="text-sm leading-relaxed mb-5" style={{ color: "#8c8277" }}>
+              Du hast jetzt einen Einblick in dein Glaubensprofil bekommen. Doch das ist erst der Anfang:
+            </p>
+
+            <div className="flex flex-col gap-2.5 mb-6">
+              {[
+                "Entdecke die unterschiedlichen Konfessionen im Detail",
+                "Vergleiche ihre Lehren und Schwerpunkte miteinander",
+                "Schärfe dein eigenes Verständnis Schritt für Schritt",
+              ].map((item) => (
+                <div key={item} className="flex items-start gap-3">
+                  <span style={{ color: "#e8882a", marginTop: 2, flexShrink: 0, fontSize: 10 }}>✦</span>
+                  <p className="text-sm" style={{ color: "#a09080" }}>{item}</p>
                 </div>
               ))}
             </div>
-          </div>
 
-          {/* Zwei-Spalten: Radar + Konfessionen */}
-          <div className="grid md:grid-cols-2 gap-6 mb-8">
-            {/* Radar */}
             <div
-              className="rounded-2xl p-6"
-              style={{ background: "#1a1712", border: "1px solid rgba(42,37,32,0.8)" }}
+              className="rounded-xl p-5 mb-6"
+              style={{ background: "rgba(232,136,42,0.06)", border: "1px solid rgba(232,136,42,0.14)" }}
             >
-              <h3 className="font-serif text-xl font-semibold mb-1" style={{ color: "#f0e8dc" }}>
-                Dein Profil
-              </h3>
-              <p className="text-xs mb-6" style={{ color: "#685f55" }}>
-                Deine theologischen Schwerpunkte
+              <p className="text-xs uppercase tracking-widest mb-2 font-medium" style={{ color: "#e8882a" }}>
+                Besonderer nächster Schritt
               </p>
-              <div className="flex justify-center">
-                <RadarChart werte={radarWerte} size={260} color="#e8882a" />
-              </div>
-
-              {/* Werte-Liste */}
-              <div className="mt-6 flex flex-col gap-2">
-                {radarKeys.map((key) => (
-                  <div key={key} className="flex items-center gap-3">
-                    <span className="text-xs w-24 capitalize" style={{ color: "#8c8277" }}>{key}</span>
-                    <div className="flex-1 h-1 rounded-full overflow-hidden" style={{ background: "rgba(42,37,32,0.8)" }}>
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${radarWerte[key]}%`, background: "#e8882a", opacity: 0.7 }}
-                      />
-                    </div>
-                    <span className="text-xs font-mono w-8 text-right" style={{ color: "#685f55" }}>
-                      {radarWerte[key]}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <p className="text-sm leading-relaxed" style={{ color: "#8c8277" }}>
+                Vergleiche die Positionen deiner Konfession mit den Überzeugungen der frühen Christen.
+                Was haben die ersten Generationen nach den Aposteln eigentlich geglaubt? Wo stimmen heutige
+                Kirchen mit ihnen überein — und wo nicht? Tauche ein in die faszinierende Welt der Urkirche
+                und entdecke, wie prägend diese Zeit bis heute ist.
+              </p>
             </div>
 
-            {/* Konfessionen */}
-            <div
-              className="rounded-2xl p-6"
-              style={{ background: "#1a1712", border: "1px solid rgba(42,37,32,0.8)" }}
-            >
-              <h3 className="font-serif text-xl font-semibold mb-1" style={{ color: "#f0e8dc" }}>
-                Konfessionelle Nähe
-              </h3>
-              <p className="text-xs mb-6" style={{ color: "#685f55" }}>
-                Welcher Tradition stehst du nahe?
-              </p>
+            <p className="text-base font-serif italic mb-7 text-center" style={{ color: "#685f55" }}>
+              &#x201E;Warum glaubst du, was du glaubst?&#x201C;
+            </p>
 
-              {/* Top match */}
-              <div
-                className="rounded-xl p-4 mb-5"
-                style={{
-                  background: `${topKonfession.k.farbe}10`,
-                  border: `1px solid ${topKonfession.k.farbe}30`,
-                }}
-              >
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ background: topKonfession.k.farbe }} />
-                  <span className="text-sm font-semibold" style={{ color: topKonfession.k.farbe }}>
-                    {topKonfession.k.name}
-                  </span>
-                </div>
-                <p className="text-xs leading-relaxed" style={{ color: "#8c8277" }}>
-                  {topKonfession.k.beschreibung}
-                </p>
-              </div>
-
-              {/* All konfessionen */}
-              <div className="flex flex-col gap-3">
-                {konfessionScores.map(({ k, score }) => {
-                  const maxScore = konfessionScores[0].score || 1;
-                  const pct = Math.round((score / maxScore) * 100);
-                  return (
-                    <div key={k.id}>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs" style={{ color: "#8c8277" }}>{k.name}</span>
-                        <span className="text-xs font-mono" style={{ color: "#685f55" }}>{score} P.</span>
-                      </div>
-                      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(42,37,32,0.8)" }}>
-                        <div
-                          className="h-full rounded-full transition-all duration-700"
-                          style={{ width: `${pct}%`, background: k.farbe }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
+            <div className="flex flex-wrap gap-3 justify-center">
               <Link
                 href="/konfessionen"
-                className="mt-5 block text-xs transition-opacity hover:opacity-80"
-                style={{ color: "#685f55" }}
+                className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 hover:opacity-90"
+                style={{ background: "rgba(232,136,42,0.12)", border: "1px solid rgba(232,136,42,0.3)", color: "#e8882a" }}
               >
-                Mehr über Konfessionen →
+                Konfessionen vergleichen →
+              </Link>
+              <Link
+                href="/"
+                className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 hover:opacity-90"
+                style={{ background: "rgba(240,232,220,0.05)", border: "1px solid rgba(240,232,220,0.1)", color: "#f0e8dc" }}
+              >
+                Kirchenväter entdecken
+              </Link>
+              <Link
+                href="/zeitstrahl"
+                className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 hover:opacity-90"
+                style={{ background: "rgba(240,232,220,0.05)", border: "1px solid rgba(240,232,220,0.1)", color: "#f0e8dc" }}
+              >
+                Zeitstrahl
               </Link>
             </div>
           </div>
 
-          {/* Actions */}
-          <div className="flex flex-wrap gap-4 justify-center">
+          {/* Restart */}
+          <div className="text-center">
             <button
               onClick={restart}
               className="px-6 py-3 rounded-xl text-sm font-semibold transition-all duration-200 hover:opacity-90"
-              style={{
-                background: "rgba(240,232,220,0.06)",
-                border: "1px solid rgba(240,232,220,0.12)",
-                color: "#f0e8dc",
-              }}
+              style={{ background: "rgba(240,232,220,0.04)", border: "1px solid rgba(240,232,220,0.08)", color: "#685f55" }}
             >
               Quiz wiederholen
             </button>
-            <Link
-              href={`/kirchenvaeter/${topVater.kv.id}`}
-              className="px-6 py-3 rounded-xl text-sm font-semibold transition-all duration-200 hover:opacity-90"
-              style={{
-                background: "rgba(232,136,42,0.12)",
-                border: "1px solid rgba(232,136,42,0.3)",
-                color: "#e8882a",
-              }}
-            >
-              {topVater.kv.kurzname} entdecken →
-            </Link>
           </div>
+
         </div>
       </div>
     );
